@@ -10,6 +10,83 @@ from PIL.PngImagePlugin import PngInfo
 from comfy.cli_args import args
 
 
+def _is_link(obj):
+    """Check if a value is a ComfyUI link: [node_id_str, output_slot_index]."""
+    return (isinstance(obj, list) and len(obj) == 2
+            and isinstance(obj[0], str)
+            and isinstance(obj[1], (int, float)))
+
+
+def _resolve_seed_from_prompt(prompt):
+    """Find the seed value from the first KSampler node in the workflow prompt.
+
+    Follows link chains to resolve connected seed inputs from common seed nodes
+    (Seed (rgthree), ImpactInt, etc).
+    """
+    if not prompt:
+        return 0
+
+    # Find first KSampler node
+    ksampler = None
+    for node_info in prompt.values():
+        if node_info.get("class_type") in ("KSampler", "KSamplerAdvanced"):
+            ksampler = node_info
+            break
+    if not ksampler:
+        return 0
+
+    seed_input = ksampler.get("inputs", {}).get("seed")
+    return _resolve_value(prompt, seed_input)
+
+
+def _resolve_value(prompt, value, visited=None):
+    """Resolve a prompt input value, following links recursively.
+
+    Handles:
+      - Direct int values
+      - Links to Seed (rgthree) -> inputs.seed
+      - Links to ImpactInt -> inputs.value
+      - Links to nodes with 'seed' or 'value' int inputs
+    """
+    if visited is None:
+        visited = set()
+
+    if isinstance(value, int):
+        return value
+
+    if not _is_link(value):
+        return 0
+
+    node_id = value[0]
+    if node_id in visited:
+        return 0
+    visited.add(node_id)
+
+    node_info = prompt.get(node_id)
+    if not node_info:
+        return 0
+
+    inputs = node_info.get("inputs", {})
+    class_type = node_info.get("class_type", "")
+
+    # Known seed source nodes
+    if class_type == "Seed (rgthree)":
+        return _resolve_value(prompt, inputs.get("seed"), visited)
+    if class_type == "ImpactInt":
+        return _resolve_value(prompt, inputs.get("value"), visited)
+
+    # Generic: try 'seed' then 'value' inputs
+    for key in ("seed", "value"):
+        if key in inputs:
+            val = inputs[key]
+            if isinstance(val, int):
+                return val
+            if _is_link(val):
+                return _resolve_value(prompt, val, visited)
+
+    return 0
+
+
 def _create_webp_metadata(img, prompt, extra_pnginfo):
     """Creates EXIF metadata for WebP images. Reference: WAS_Node_Suite.py:7452-7464"""
     exif_data = img.getexif()
@@ -25,6 +102,9 @@ def _create_webp_metadata(img, prompt, extra_pnginfo):
 
 class SaveImageAsSDWebUI:
     """Save images in SD WebUI style with date-based subfolders and workflow metadata.
+
+    Seed is automatically resolved from the first KSampler node in the workflow.
+    Fallback to 0 if no KSampler is found.
 
     Prefix rules (output_dir = ComfyUI/output):
       "txt2img/"          -> output/txt2img/{date}/00001-seed.ext
@@ -50,10 +130,10 @@ class SaveImageAsSDWebUI:
         return {
             "required": {
                 "images": ("IMAGE", {"tooltip": "The images to save."}),
-                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "tooltip": "Seed value used in the filename."}),
                 "filename_prefix": ("STRING", {"default": "ComfyUI", "tooltip": (
                     "Filename prefix and/or output subdirectory.\n"
-                    "A date folder (yyyy-mm-dd) is always created as the direct parent.\n\n"
+                    "A date folder (yyyy-mm-dd) is always created as the direct parent.\n"
+                    "Seed is auto-resolved from the first KSampler node (fallback: 0).\n\n"
                     "Examples (output dir = ComfyUI/output):\n"
                     "  'txt2img/'       -> output/txt2img/{date}/00001-seed.ext\n"
                     "  'abc'            -> output/{date}/abc00001-seed.ext\n"
@@ -76,7 +156,8 @@ class SaveImageAsSDWebUI:
     OUTPUT_NODE = True
     CATEGORY = "image"
 
-    def save_images(self, images, seed, filename_prefix="ComfyUI", image_format="png", quality=100, prompt=None, extra_pnginfo=None):
+    def save_images(self, images, filename_prefix="ComfyUI", image_format="png", quality=100, prompt=None, extra_pnginfo=None):
+        seed = _resolve_seed_from_prompt(prompt)
         # Split prefix: "dir/name" -> dir="dir", name="name"
         # "dir/" -> dir="dir", name=""
         # "name" -> dir="", name="name"

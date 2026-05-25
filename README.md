@@ -12,17 +12,18 @@ ComfyUI 默认的 SaveImage 节点把所有图片平铺在 output 目录下，�
 
 ### 用法
 
-替换掉原本的 SaveImage 节点即可。连上 KSampler 的 seed 输出到 seed 输入口。
+替换掉原本的 SaveImage 节点即可，无需额外连线。seed 会自动从工作流中第一个 KSampler 节点获取。
 
 ### 参数说明
 
 | 参数 | 说明 |
 |---|---|
 | `images` | 要保存的图片 |
-| `seed` | 种子值，写入文件名中（如 `00001-12345.webp`），方便对照生成参数 |
 | `filename_prefix` | 前缀，同时控制子目录和文件名前缀，详见下方规则 |
 | `image_format` | 保存格式：png / jpg / webp |
 | `quality` | jpg 和 webp 的压缩质量（0-100），png 时忽略 |
+
+> **seed 说明**：自动从工作流中第一个 KSampler 节点读取 seed 值并写入文件名（如 `00001-12345.webp`），方便对照生成参数。如果没有 KSampler 则默认为 0。
 
 ### prefix 规则
 

@@ -10,17 +10,18 @@ This node brings WebUI's date-based directory structure and global sequence numb
 
 ### Usage
 
-Replace the built-in SaveImage node. Connect the KSampler's seed output to the seed input.
+Replace the built-in SaveImage node — no extra wiring needed. The seed is automatically resolved from the first KSampler node in the workflow.
 
 ### Parameters
 
 | Parameter | Description |
 |---|---|
 | `images` | Images to save |
-| `seed` | Seed value, embedded in filename (e.g. `00001-12345.webp`) for easy cross-reference with generation settings |
 | `filename_prefix` | Controls both subdirectory and filename prefix, see rules below |
 | `image_format` | Save format: png / jpg / webp |
 | `quality` | Compression quality for jpg and webp (0-100), ignored for png |
+
+> **Seed**: Automatically read from the first KSampler node in the workflow and embedded in the filename (e.g. `00001-12345.webp`) for easy cross-reference with generation settings. Defaults to 0 if no KSampler is found.
 
 ### Prefix rules
 
