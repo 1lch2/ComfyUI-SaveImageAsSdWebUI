@@ -1,6 +1,8 @@
 import os
 import json
+import re
 import numpy as np
+from datetime import datetime
 
 import folder_paths
 from PIL import Image
@@ -49,14 +51,40 @@ class SaveImageAsSDWebUI:
     CATEGORY = "image"
 
     def save_images(self, images, seed, filename_prefix="ComfyUI", image_format="png", quality=100, prompt=None, extra_pnginfo=None):
-        # If prefix ends with a path separator (e.g. "comfy-txt2img/"),
-        # treat it as a directory and append default filename "ComfyUI".
-        if filename_prefix.endswith('/') or filename_prefix.endswith('\\'):
-            filename_prefix = filename_prefix + "ComfyUI"
+        # Split prefix: "dir/name" -> dir="dir", name="name"
+        # "dir/" -> dir="dir", name=""
+        # "name" -> dir="", name="name"
+        prefix = filename_prefix
+        if '/' in prefix or '\\' in prefix:
+            prefix = prefix.replace('\\', '/')
+            last_sep = prefix.rfind('/')
+            folder_parts = prefix[:last_sep].split('/')
+            name_part = prefix[last_sep + 1:]
+        else:
+            folder_parts = []
+            name_part = prefix
 
-        full_output_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
-            filename_prefix, self.output_dir, images[0].shape[1], images[0].shape[0]
-        )
+        date_str = datetime.now().strftime("%Y-%m-%d")
+        output_folder = os.path.join(self.output_dir, *folder_parts, date_str)
+        os.makedirs(output_folder, exist_ok=True)
+
+        # Safety check: prevent path traversal
+        if os.path.commonpath((self.output_dir, os.path.abspath(output_folder))) != self.output_dir:
+            raise Exception("Saving outside the output folder is not allowed.")
+
+        # Scan for max counter
+        if name_part:
+            pattern = re.compile(r'^' + re.escape(name_part) + r'(\d{5})-\d+\.\w+$')
+        else:
+            pattern = re.compile(r'^(\d{5})-\d+\.\w+$')
+        max_counter = 0
+        for f in os.listdir(output_folder):
+            m = pattern.match(f)
+            if m:
+                max_counter = max(max_counter, int(m.group(1)))
+        counter = max_counter + 1
+
+        subfolder = os.path.join(*folder_parts, date_str) if folder_parts else date_str
 
         results = []
         for (batch_number, image) in enumerate(images):
@@ -75,8 +103,8 @@ class SaveImageAsSDWebUI:
                 elif image_format == "webp":
                     metadata = _create_webp_metadata(img, prompt, extra_pnginfo)
 
-            file = f"{filename}_{counter:05d}-{seed}.{image_format}"
-            filepath = os.path.join(full_output_folder, file)
+            file = f"{name_part}{counter:05d}-{seed}.{image_format}"
+            filepath = os.path.join(output_folder, file)
 
             save_kwargs = {}
             if image_format == "png":
